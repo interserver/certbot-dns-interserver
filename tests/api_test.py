@@ -24,6 +24,10 @@ from certbot_dns_interserver.api import (
 
 API_URL = "https://api.invalid/apiv2"
 API_KEY = "k" * 128
+# A well-formed scoped DNS token per the panel's grammar: isdt_ + 8 chars
+# of [a-z2-7] + _ + 40 chars of [A-Za-z0-9]. Not a real credential — the
+# .invalid base URL keeps every test off the network.
+DNS_TOKEN = "isdt_a2b3c4d5_" + "A1b2C3d4" * 5
 RECORD_KEY = "abcdefghijklmnop"  # a well-formed 16-char base32 record key
 ZONE_ROWS = [{"id": 7, "name": "Example.com.", "content": "ns1.example.com."}]
 TXT_ROW = {
@@ -45,8 +49,8 @@ def error_envelope(text: str) -> dict:
 
 
 class _ClientTest(TestCase):
-    def make_client(self) -> InterserverClient:
-        client = InterserverClient(api_url=API_URL, api_key=API_KEY)
+    def make_client(self, credential: str = API_KEY) -> InterserverClient:
+        client = InterserverClient(api_url=API_URL, credential=credential)
         self.addCleanup(client.close)
         return client
 
@@ -59,12 +63,13 @@ class RequestHygieneTest(_ClientTest):
         client.list_domains()
         request = responses.calls[0].request
         self.assertEqual(API_KEY, request.headers["X-API-KEY"])
+        self.assertNotIn("X-DNS-TOKEN", request.headers)
         self.assertNotIn("username", request.url.lower())
         self.assertNotIn("user=", request.url.lower())
 
     @responses.activate
     def test_default_url_is_the_public_apiv2_base(self) -> None:
-        client = InterserverClient(api_url=DEFAULT_API_URL, api_key=API_KEY)
+        client = InterserverClient(api_url=DEFAULT_API_URL, credential=API_KEY)
         self.assertEqual("https://my.interserver.net/apiv2", client.api_url)
         client.close()
 
@@ -138,6 +143,67 @@ class RequestHygieneTest(_ClientTest):
         with self.assertRaises(InterserverClientError) as ctx:
             client.list_domains()
         self.assertIn("non-JSON", str(ctx.exception))
+
+
+class CredentialDispatchTest(_ClientTest):
+    """The auth dispatch: one credential, one header, no silent downgrade."""
+
+    @responses.activate
+    def test_dns_token_rides_dns_token_header_only(self) -> None:
+        client = self.make_client(DNS_TOKEN)
+        responses.add(responses.GET, f"{API_URL}/dns", json=[])
+        client.list_domains()
+        request = responses.calls[0].request
+        self.assertEqual(DNS_TOKEN, request.headers["X-DNS-TOKEN"])
+        self.assertNotIn("X-API-KEY", request.headers)
+
+    def test_token_credential_selects_token_header(self) -> None:
+        client = self.make_client(DNS_TOKEN)
+        self.assertEqual("X-DNS-TOKEN", client.credential_header)
+
+    def test_key_credential_selects_api_key_header(self) -> None:
+        client = self.make_client()
+        self.assertEqual("X-API-KEY", client.credential_header)
+
+    # A malformed token must fail at construction — the shape below is the
+    # panel's grammar, and anything off it is a copy error we refuse on the
+    # spot instead of burning an HTTP round trip (and never downgrade it
+    # into the account-key lane).
+    MALFORMED_TOKENS = (
+        "isdt_a2b3c4d5_" + ("A1b2C3d4" * 5)[:39],       # 39-char secret (truncated copy)
+        "isdt_a2b3c4d5_" + "A1b2C3d4" * 5 + "A",        # 41-char secret
+        "isdt_" + "a2b3c4d" + "_" + "A1b2C3d4" * 5,     # 7-char id segment
+        "isdt_a2b3c4d5",                                # secret segment missing
+        "ISDT_a2b3c4d5_" + "A1b2C3d4" * 5,              # capitalised prefix
+        "isdt_A2B3C4D5_" + "A1b2C3d4" * 5,              # id segment not lower-case
+        "isdt_abcd0123_" + "A1b2C3d4" * 5,              # id chars outside [a-z2-7]
+        "isdt_a2b3c4d5_" + "A1b2C3d-" * 4 + "A1b2C3d4",  # secret char not alnum
+    )
+
+    @responses.activate
+    def test_malformed_token_rejected_before_any_http(self) -> None:
+        responses.add(responses.GET, f"{API_URL}/dns", json=[])
+        for bad in self.MALFORMED_TOKENS:
+            with self.assertRaises(ValueError) as ctx:
+                InterserverClient(api_url=API_URL, credential=bad)
+            self.assertIn("malformed", str(ctx.exception))
+            self.assertNotIn(bad, str(ctx.exception))  # value never echoed
+        self.assertEqual(0, len(responses.calls))
+
+    @responses.activate
+    def test_401_hint_for_token_points_at_dns_tokens_page(self) -> None:
+        client = self.make_client(DNS_TOKEN)
+        responses.add(
+            responses.GET, f"{API_URL}/dns",
+            json=error_envelope("Invalid DNS token"), status=401,
+        )
+        with self.assertRaises(InterserverClientError) as ctx:
+            client.list_domains()
+        message = str(ctx.exception)
+        self.assertIn("HTTP 401", message)
+        self.assertIn("DNS API Tokens", message)
+        self.assertNotIn("Account Security", message)
+        self.assertNotIn(DNS_TOKEN, message)  # hint never echoes the token
 
 
 class ZoneLookupTest(_ClientTest):

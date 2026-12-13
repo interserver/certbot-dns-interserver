@@ -6,8 +6,12 @@ knows about TXT records and challenge tokens.
 
 Contract notes (as shipped by the panel):
 
-* Authentication is the ``X-API-KEY`` request header. The API key is
-  account-level: it identifies the account, so no username is sent.
+* Authentication presents exactly ONE credential header per request.
+  The account API key rides ``X-API-KEY`` (it identifies the account,
+  so no username is sent); a scoped DNS token — one the panel minted as
+  ``isdt_...`` for the DNS API only — rides ``X-DNS-TOKEN`` instead.
+  The panel refuses a request that carries both headers with
+  ``401 ambiguous_credentials``, so this client never sends both.
 * Success replies carry the payload directly (an object, or a bare
   array for listings). Failure replies nest one object under
   ``"message"``: ``{"message": {"success": false, "text": "..."}}``.
@@ -41,6 +45,49 @@ MAX_ERROR_HINT_LENGTH = 200  # characters; API error text must not flood the ter
 # double quote or backslash must be preceded by a backslash.
 _QUOTED_TXT_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
 
+# ----------------------------------------------------------------------
+# credential dispatch (mirror of the panel's credential lanes)
+#
+# The panel accepts two credential kinds and refuses a request that
+# presents both (401 ambiguous_credentials), so the client puts its one
+# configured credential on exactly one header. The token grammar below
+# is the panel's own: 'isdt_' + an 8-character lower-case base32 id +
+# '_' + a 40-character alphanumeric secret. It is structurally disjoint
+# from the 128-alphanumeric account-key grammar (a token contains
+# underscores, a key never does), so the prefix test can never steal a
+# real key into the token lane.
+
+API_KEY_HEADER = "X-API-KEY"
+DNS_TOKEN_HEADER = "X-DNS-TOKEN"
+
+DNS_TOKEN_PREFIX = "isdt_"
+
+# Full-token shape guard; mirrors the panel's DnsTokenFormat grammar
+# (written with Python's \A..\Z anchors instead of PHP's).
+_SCOPED_DNS_TOKEN_RE = re.compile(r"\Aisdt_[a-z2-7]{8}_[A-Za-z0-9]{40}\Z")
+
+SCOPED_TOKEN_FORMAT_ERROR = (
+    "The value looks like a scoped DNS token but is malformed: expected "
+    "isdt_ followed by an 8-character lower-case id segment and a "
+    "40-character secret, exactly as shown once when the token was "
+    "created (check for a typo or a truncated copy)."
+)
+
+
+def credential_looks_like_dns_token(credential: str) -> bool:
+    """Whether the credential was meant as a scoped DNS token (token lane).
+
+    Case-insensitive on purpose: an autocapitalised or case-mangled copy
+    must still be recognised as a token attempt and reported as such,
+    never fall through to the account-key lane and 401 cryptically.
+    """
+    return credential.lower().startswith(DNS_TOKEN_PREFIX)
+
+
+def scoped_dns_token_is_well_formed(credential: str) -> bool:
+    """Whether the credential matches the panel's scoped-token grammar."""
+    return bool(_SCOPED_DNS_TOKEN_RE.match(credential))
+
 
 class InterserverClientError(Exception):
     """A normalized API failure.
@@ -57,18 +104,27 @@ class InterserverClientError(Exception):
 
 
 class InterserverClient:
-    """Encapsulates all communication with the InterServer DNS API."""
+    """Encapsulates all communication with the InterServer DNS API.
 
-    def __init__(self, api_url: str = DEFAULT_API_URL, api_key: str = "",
+    The ``credential`` is whatever the credentials file supplied — an
+    account API key, or a scoped DNS token (``isdt_`` value) — and
+    :meth:`_credential_header` decides which auth header carries it.
+    """
+
+    def __init__(self, api_url: str = DEFAULT_API_URL, credential: str = "",
                  timeout: int = API_TIMEOUT) -> None:
-        if not api_key:
-            raise ValueError("InterserverClient requires an API key")
+        if not credential:
+            raise ValueError("InterserverClient requires a credential")
+        self.credential_header = self._credential_header(credential)
         self.api_url = api_url.rstrip("/")
-        self.api_key = api_key
+        self.credential = credential
         self.timeout = timeout
         self.session = requests.Session()
         self.session.headers.update({
-            "X-API-KEY": self.api_key,
+            # Exactly one credential header: the panel answers a request
+            # that presents both with 401 ambiguous_credentials, and this
+            # client never lets that happen.
+            self.credential_header: credential,
             "Content-Type": "application/json",
             "Accept": "application/json",
         })
@@ -87,6 +143,30 @@ class InterserverClient:
 
     # ------------------------------------------------------------------
     # plumbing
+
+    @staticmethod
+    def _credential_header(credential: str) -> str:
+        """Decide which header the configured credential rides on.
+
+        A scoped DNS token ('isdt_' prefix) rides X-DNS-TOKEN; anything
+        else is treated as an account API key and rides X-API-KEY. A
+        token-shaped-but-malformed value is refused here, at client
+        construction, never after a wasted round trip — and never
+        silently downgraded to the account-key lane.
+        """
+        if not credential_looks_like_dns_token(credential):
+            return API_KEY_HEADER
+        if not scoped_dns_token_is_well_formed(credential):
+            raise ValueError(SCOPED_TOKEN_FORMAT_ERROR)
+        return DNS_TOKEN_HEADER
+
+    def _auth_hint(self) -> str:
+        """Extra wording appended to a 401, per credential lane."""
+        if self.credential_header == DNS_TOKEN_HEADER:
+            return (" (is the DNS token correct, unexpired and not revoked? "
+                    "Tokens are minted once on the panel's DNS API Tokens "
+                    "page and are only valid for the DNS API)")
+        return " (is the API key correct, from Account Security in the panel?)"
 
     def _endpoint(self, *segments: Any) -> str:
         """Build an API URL, percent-encoding each path segment."""
@@ -164,7 +244,7 @@ class InterserverClient:
             status = response.status_code
             extra = ""
             if status == 401:
-                extra = " (is the API key correct, from Account Security in the panel?)"
+                extra = self._auth_hint()
             elif status == 403:
                 extra = " (the account is locked, or this IP is not allowed; adjust it in Account Security)"
             elif status == 429:

@@ -20,6 +20,9 @@ from certbot_dns_interserver.dns_interserver import InterserverAuthenticator
 
 API_KEY = "k" * 128
 BAD_API_KEY = "s" * 40
+# Well-formed scoped DNS token per the panel's grammar (not real: the
+# plugin layer never opens a socket in these tests).
+DNS_TOKEN = "isdt_a2b3c4d5_" + "A1b2C3d4" * 5
 VALIDATION_NAME = "_acme-challenge." + DOMAIN
 RECORD_KEY = "abcdefghijklmnop"
 ZONE_ID = 7
@@ -77,7 +80,22 @@ class AuthenticatorTest(test_util.TempDirTestCase, dns_test_common.BaseAuthentic
         ) as client_cls:
             auth = InterserverAuthenticator(self.config, "dns-interserver")
             auth._setup_credentials()
-        client_cls.assert_called_once_with(api_url=DEFAULT_API_URL, api_key=API_KEY)
+        client_cls.assert_called_once_with(api_url=DEFAULT_API_URL, credential=API_KEY)
+
+    @test_util.patch_display_util()
+    def test_client_constructed_with_token_credential(self, _: mock.MagicMock) -> None:
+        path = os.path.join(self.tempdir, "token.ini")
+        dns_test_common.write({"dns_interserver_api_key": DNS_TOKEN}, path)
+        config = mock.MagicMock(
+            dns_interserver_credentials=path, dns_interserver_propagation_seconds=0
+        )
+        with mock.patch(
+            "certbot_dns_interserver.dns_interserver.InterserverClient"
+        ) as client_cls:
+            auth = InterserverAuthenticator(config, "dns-interserver")
+            auth._setup_credentials()
+        # Same option slot carries either credential kind.
+        client_cls.assert_called_once_with(api_url=DEFAULT_API_URL, credential=DNS_TOKEN)
 
     @test_util.patch_display_util()
     def test_missing_api_key_is_reported_with_mapped_name(self, _: mock.MagicMock) -> None:
@@ -207,7 +225,7 @@ class AuthenticatorTest(test_util.TempDirTestCase, dns_test_common.BaseAuthentic
                 raise dns.resolver.NoAnswer()
             return [_RData([validation.encode()])]
 
-        client = api.InterserverClient(api_url="https://api.invalid/apiv2", api_key=API_KEY)
+        client = api.InterserverClient(api_url="https://api.invalid/apiv2", credential=API_KEY)
         self.addCleanup(client.close)
         self.auth._client = client
         self.config.dns_interserver_propagation_seconds = 30
@@ -283,6 +301,34 @@ class CredentialsValidationTest(TestCase):
     def test_odd_key_shape_warns_but_passes(self) -> None:
         with self.assertLogs("certbot_dns_interserver.dns_interserver", level="WARNING"):
             self.validate(api_key=BAD_API_KEY)
+
+    def test_well_formed_token_passes_without_warning(self) -> None:
+        # Token lane: a valid scoped DNS token must not trigger the
+        # account-key advisory warning (it is not shaped like a key).
+        with self.assertNoLogs("certbot_dns_interserver.dns_interserver", level="WARNING"):
+            self.validate(api_key=DNS_TOKEN)
+
+    def test_malformed_token_rejected_before_api_contact(self) -> None:
+        for bad in (
+            "isdt_a2b3c4d5_" + ("A1b2C3d4" * 5)[:39],   # truncated secret
+            "ISDT_a2b3c4d5_" + "A1b2C3d4" * 5,          # capitalised prefix
+            "isdt_abcd0123_" + "A1b2C3d4" * 5,          # id chars outside [a-z2-7]
+        ):
+            with self.assertRaises(errors.PluginError) as ctx:
+                self.validate(api_key=bad)
+            message = str(ctx.exception)
+            self.assertIn("dns_interserver_api_key", message)
+            self.assertIn("malformed", message)
+            self.assertNotIn(bad, message)              # value never echoed
+
+    def test_token_with_whitespace_rejected(self) -> None:
+        # The whitespace guard runs first for both credential lanes: an
+        # embedded space or stray line break must fail here, not inside
+        # requests (whose error would echo the value).
+        for bad in (DNS_TOKEN + " ", " " + DNS_TOKEN, DNS_TOKEN + "\n"):
+            with self.assertRaises(errors.PluginError) as ctx:
+                self.validate(api_key=bad)
+            self.assertNotIn(DNS_TOKEN, str(ctx.exception))
 
     def test_url_with_credentials_or_query_rejected(self) -> None:
         for bad in (

@@ -1,6 +1,6 @@
 [project]
 name = "certbot-dns-interserver"
-version = "0.1.0"
+version = "0.2.0"
 description = "InterServer DNS Authenticator plugin for Certbot"
 keywords = [
     "certbot",

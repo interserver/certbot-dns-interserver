@@ -31,8 +31,10 @@ certificate's renewal configuration and repeats this dance automatically.
   [plugin installation guide](https://eff-certbot.readthedocs.io/en/stable/using.html#installation)
   for which install method supports plugins). Python 3.10+.
 - Your domain's DNS hosted by Interserver on the **same account** whose
-  API key you use.
-- An Interserver API key. Generate one (or revoke it anytime) on the
+  credential you use.
+- An Interserver credential: either a **scoped DNS API token**
+  (recommended — see [Choosing your credential](#choosing-your-credential))
+  or an account API key generated (or revoked anytime) on the
   [Account Security](https://my.interserver.net/account_security) page of
   the panel.
 
@@ -42,11 +44,7 @@ certificate's renewal configuration and repeats this dance automatically.
 pip install certbot-dns-interserver
 ```
 
-> Until version 0.1.0 lands on PyPI, that command will 404 — install
-> from the checkout below instead; everything else in this README
-> applies either way.
-
-From a git checkout (the fallback path):
+From a git checkout (or to track unreleased fixes):
 
 ```bash
 git clone https://github.com/interserver/certbot-dns-interserver.git
@@ -60,13 +58,48 @@ Verify certbot sees the plugin:
 certbot plugins | grep interserver
 ```
 
+## Choosing your credential
+
+The plugin accepts either credential the Interserver panel supports and
+picks the right authentication header from the value itself — there is
+no extra option to set, and a request never presents both credentials at
+once.
+
+**Recommended: a scoped DNS API token.** Mint one on the panel's **DNS
+API Tokens** page, granting only what certbot needs — write access to
+the `_acme-challenge` TXT records of your zones. Tokens are
+least-privilege (specific zones and operations, not your whole account),
+always carry an expiry, and can be revoked without touching your account
+key. A token is shown once, when it is created, and looks like:
+
+```text
+isdt_a2b3c4d5_A1b2C3d4...   # isdt_ + 8-character id + 40-character secret
+```
+
+Tokens granted the ACME challenge operation are capped by the panel at a
+one-hour TTL on challenge records; this plugin creates them with a
+120-second TTL, so renewals are unaffected.
+
+Scoped tokens are available now for accounts where enabled and are
+rolling out gradually — if your panel does not yet show the DNS API
+Tokens page, keep using your account API key below, which remains fully
+supported.
+
+**Fallback: the account API key.** Generate (or revoke) one on the
+[Account Security](https://my.interserver.net/account_security) page.
+This is the broad credential: it authenticates your whole Interserver
+account across every panel API, not just DNS.
+
+Either value goes into the same INI option, `dns_interserver_api_key`
+(the original name is kept for compatibility).
+
 ## Credentials file
 
 Create a small INI file, for example
 `~/.secrets/certbot/interserver.ini`:
 
 ```ini
-dns_interserver_api_key = PASTE-YOUR-128-CHARACTER-API-KEY-HERE
+dns_interserver_api_key = PASTE-YOUR-DNS-TOKEN-OR-API-KEY-HERE
 ```
 
 and lock it down — certbot only warns about world-readable credentials
@@ -80,9 +113,11 @@ A template lives in [`examples/credentials.ini`](examples/credentials.ini).
 Optional keys: `dns_interserver_api_url` (API base URL override) and
 `dns_interserver_allow_insecure_http` (testing only; see the template).
 
-> **Security note:** the API key identifies your whole Interserver
+> **Security note:** an account API key identifies your whole Interserver
 > account, not just DNS. Keep the credentials file out of your web root
-> and version control, and revoke the key in the panel if it ever leaks.
+> and version control, and revoke the key in the panel if it ever leaks —
+> or use a scoped DNS token, whose leak exposes only the granted zones
+> and operations and expires on its own.
 
 ## Issuing a certificate
 
@@ -133,12 +168,17 @@ what `--dns-interserver-propagation-seconds` bounds.
 - **"Missing ... in credentials configuration file"** — the INI file
   lacks `dns_interserver_api_key` (note the full `dns_interserver_`
   prefix on every key).
-- **HTTP 401** — wrong or revoked key; regenerate it in
-  [Account Security](https://my.interserver.net/account_security).
+- **HTTP 401** — wrong, expired or revoked credential. An account key is
+  regenerated in [Account Security](https://my.interserver.net/account_security);
+  a DNS token is re-minted on the DNS API Tokens page (tokens are shown
+  once, so a lost token means a new mint, not a lookup). A malformed
+  `isdt_` value is refused by the plugin before it contacts the API, with
+  the shape it expected.
 - **"Unable to find a DNS zone for …"** — that domain's DNS is not
-  hosted by Interserver on that account. The API only sees your own
-  zones; if a certificate mixes hosted and unhosted names, issue them
-  separately (or move DNS).
+  hosted by Interserver on that account (or, with a scoped token, the
+  zone is not one of the token's grants). The API only sees the zones
+  your credential covers; if a certificate mixes hosted and unhosted
+  names, issue them separately (or move DNS).
 - **Verification failures from Let's Encrypt** — retry with a larger
   `--dns-interserver-propagation-seconds` (e.g. 60) and check the record
   exists: `dig -t txt _acme-challenge.example.com`.
@@ -158,7 +198,8 @@ and contain no real credentials.
 Maintainers publish new versions to PyPI by tagging:
 
 ```bash
-git tag v0.2.0   # bump the version in pyproject.toml first
+git tag v0.2.0   # bump the version first — in BOTH pyproject.toml and
+                 # certbot_dns_interserver/__init__.py (they must agree)
 git push origin v0.2.0
 ```
 

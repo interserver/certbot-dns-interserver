@@ -6,7 +6,10 @@ removing them afterwards.
 
 The credentials file is a simple INI file whose top-level keys are
 namespaced after the plugin (``dns_interserver_api_key`` etc.); see
-``README.md`` and ``examples/credentials.ini``.
+``README.md`` and ``examples/credentials.ini``. That one option holds
+either credential the panel accepts: the account API key, or a scoped
+DNS token (an ``isdt_...`` value minted on the panel's DNS API Tokens
+page). The plugin picks the right auth header from the value itself.
 """
 
 from __future__ import annotations
@@ -83,7 +86,8 @@ class InterserverAuthenticator(dns_common.DNSAuthenticator):
             "InterServer credentials INI file",
             {
                 "api-key": (
-                    "the API key from the Account Security page of the "
+                    "the API key from the Account Security page, or a "
+                    "scoped DNS token from the DNS API Tokens page, of the "
                     "Interserver panel (dns_interserver_api_key)"
                 )
             },
@@ -92,31 +96,47 @@ class InterserverAuthenticator(dns_common.DNSAuthenticator):
         api_url = credentials.conf("api-url") or api.DEFAULT_API_URL
         if self._client is not None:  # e.g. a re-run within one process
             self._client.close()
-        self._client = InterserverClient(api_url=api_url, api_key=credentials.conf("api-key"))
+        self._client = InterserverClient(api_url=api_url, credential=credentials.conf("api-key"))
 
     def _validate_credentials(self, credentials: dns_common.CredentialsConfiguration) -> None:
         api_url = credentials.conf("api-url")
         if api_url:
             self._validate_api_url(api_url, lambda: credentials.conf("allow-insecure-http"))
-        api_key = credentials.conf("api-key")
-        if api_key:
-            self._validate_api_key(api_key)
+        credential = credentials.conf("api-key")
+        if credential:
+            self._validate_credential(credential)
 
     @staticmethod
-    def _validate_api_key(api_key: str) -> None:
+    def _validate_credential(credential: str) -> None:
         # requests refuses a header value with leading whitespace or CR/LF
         # by raising an error that echoes the full value, which would leak
-        # the key into the terminal and certbot's log. Reject it here,
-        # without echoing it. Any internal whitespace would break header
-        # serialization too, and trailing whitespace would pass requests
-        # but silently fail authentication.
-        if api_key != api_key.strip() or re.search(r"\s", api_key):
+        # the credential into the terminal and certbot's log. Reject it
+        # here, without echoing it. Any internal whitespace would break
+        # header serialization too, and trailing whitespace would pass
+        # requests but silently fail authentication.
+        if credential != credential.strip() or re.search(r"\s", credential):
             raise errors.PluginError(
-                "The InterServer API key must not contain whitespace or "
+                "The InterServer credential must not contain whitespace or "
                 "line breaks (check dns_interserver_api_key in the "
                 "credentials file)"
             )
-        if not _API_KEY_SHAPE_RE.match(api_key):
+        if api.credential_looks_like_dns_token(credential):
+            # Token lane: a malformed scoped DNS token is a copy error,
+            # and sending it would only produce a generic 401 that points
+            # at the wrong page. Refuse at config time instead, before any
+            # HTTP is fired — a typo'd token must never masquerade as an
+            # account key (the mirror of the panel's own format guard).
+            if not api.scoped_dns_token_is_well_formed(credential):
+                raise errors.PluginError(
+                    "The value in dns_interserver_api_key looks like a "
+                    "scoped DNS token but is malformed: "
+                    + api.SCOPED_TOKEN_FORMAT_ERROR
+                    + " The token is shown once when it is created; copy it "
+                    "in full, without spaces or quotes. No API request was "
+                    "sent."
+                )
+            return
+        if not _API_KEY_SHAPE_RE.match(credential):
             # Advisory only: keys minted today are 128 alphanumerics; if
             # the format ever changes, authentication problems surface
             # clearly at the API (HTTP 401) instead of here.
@@ -223,8 +243,9 @@ class InterserverAuthenticator(dns_common.DNSAuthenticator):
             raise errors.PluginError(
                 f"Unable to find a DNS zone for {domain} on this InterServer "
                 "account. The domain must be registered in your Interserver "
-                "DNS zone list (the API key identifies the account, so "
-                "wrong-account zones are not visible)."
+                "DNS zone list (the credential authenticates the account, "
+                "and a scoped DNS token only sees the zones granted to it, "
+                "so zones outside either are not visible)."
             )
         self._zone_ids[domain] = domain_id
         return domain_id
