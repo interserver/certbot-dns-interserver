@@ -18,6 +18,7 @@ from certbot_dns_interserver.api import (
     _cache_key,
     _names_equal,
     _quote_txt,
+    _system_resolver,
     _unquote_txt,
 )
 
@@ -358,6 +359,17 @@ class PropagationVisibilityTest(_ClientTest):
 
 
 class HelperTest(TestCase):
+    def test_system_resolver_is_available_after_install(self) -> None:
+        """Load-bearing pin for the declared dnspython dependency.
+
+        The advertised resolver polling only works when _system_resolver()
+        hands out a real resolver; dnspython is a package dependency, so
+        in a correct install this must never be None. (The degraded
+        None-on-ImportError path exists only for broken environments and
+        must not become the shipping default — see W65.r1 F1.)
+        """
+        self.assertIsNotNone(_system_resolver())
+
     def test_names_equal(self) -> None:
         self.assertTrue(_names_equal("Example.COM.", "example.com"))
         self.assertFalse(_names_equal("a.example.com", "example.com"))

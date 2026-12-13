@@ -11,6 +11,7 @@ requires-python = ">=3.9"
 dependencies = [
     "acme>=5.0.0",
     "certbot>=5.0.0",
+    "dnspython>=2.0",
     "requests>=2.31.0"
 ]
 classifiers = [

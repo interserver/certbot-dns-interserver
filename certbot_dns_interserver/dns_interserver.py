@@ -55,8 +55,10 @@ class InterserverAuthenticator(dns_common.DNSAuthenticator):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._client: InterserverClient | None = None
-        # domain (certificate name) -> numeric zone id, remembered between
-        # perform() and cleanup() so cleanup does not re-list the account.
+        # domain (certificate name) -> zone id, cached by _find_zone during
+        # perform(). cleanup() reuses a warm entry and only re-lists the
+        # account when the cache is cold (self-healing after a perform
+        # that failed before caching).
         self._zone_ids: dict[str, Any] = {}
 
     @classmethod
@@ -246,7 +248,11 @@ class InterserverAuthenticator(dns_common.DNSAuthenticator):
             # nothing was created, so there is nothing to remove.
             return
         try:
-            domain_id = client.find_domain_id(domain)
+            domain_id = self._zone_ids.get(domain)
+            if domain_id is None:
+                # Cold cache (perform failed before caching the zone):
+                # re-list so cleanup can still find and remove the record.
+                domain_id = client.find_domain_id(domain)
             if domain_id is None:
                 logger.warning(
                     "Could not find the DNS zone for %s during cleanup; "

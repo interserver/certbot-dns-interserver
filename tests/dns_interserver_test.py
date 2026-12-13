@@ -133,6 +133,15 @@ class AuthenticatorTest(test_util.TempDirTestCase, dns_test_common.BaseAuthentic
         self.auth.cleanup([self.achall])  # no client ever existed
         self.mock_client.del_txt_record.assert_not_called()
 
+    @test_util.patch_display_util()
+    def test_cleanup_reuses_cached_zone_id(self, _: mock.MagicMock) -> None:
+        """F3: a warm zone cache means cleanup does not re-list the account."""
+        self.mock_client.find_domain_id.return_value = ZONE_ID
+        self.mock_client.add_txt_record.return_value = RECORD_KEY
+        self.auth.perform([self.achall])  # warms _zone_ids
+        self.auth.cleanup([self.achall])
+        self.assertEqual(1, self.mock_client.find_domain_id.call_count)
+
     # -- propagation waiting -------------------------------------------
 
     @test_util.patch_display_util()
@@ -173,6 +182,51 @@ class AuthenticatorTest(test_util.TempDirTestCase, dns_test_common.BaseAuthentic
             self.auth.perform([self.achall])
         fake_sleep.assert_called_once_with(30)
         self.mock_client.txt_visible.assert_not_called()
+
+    @test_util.patch_display_util()
+    def test_wait_polls_real_resolver_until_visible(self, _: mock.MagicMock) -> None:
+        """F1 guard: the polling path works UNPATCHED at the plugin layer.
+
+        Unlike the other wait tests (which stub ``_system_resolver``), this
+        one runs the real client code with the real factory, mocking only
+        the dnspython boundary: two missing answers, then the TXT appears.
+        Proves the early exit is genuinely wired, not inert (W65.r1 F1).
+        """
+        import dns.resolver
+
+        validation = self.achall.validation(self.achall.account_key)
+        polls = {"n": 0}
+
+        class _RData:
+            def __init__(self, strings):
+                self.strings = strings
+
+        def fake_resolve(_resolver, qname, rdtype):
+            polls["n"] += 1
+            if polls["n"] < 3:
+                raise dns.resolver.NoAnswer()
+            return [_RData([validation.encode()])]
+
+        client = api.InterserverClient(api_url="https://api.invalid/apiv2", api_key=API_KEY)
+        self.addCleanup(client.close)
+        self.auth._client = client
+        self.config.dns_interserver_propagation_seconds = 30
+        clock = {"t": 0.0}
+
+        def fake_sleep(seconds):
+            clock["t"] += seconds
+
+        with mock.patch.object(
+            dns.resolver.Resolver, "resolve", autospec=True, side_effect=fake_resolve
+        ), mock.patch(
+            "certbot_dns_interserver.dns_interserver.time.sleep", side_effect=fake_sleep
+        ), mock.patch(
+            "certbot_dns_interserver.dns_interserver.time.monotonic",
+            side_effect=lambda: clock["t"],
+        ):
+            self.auth._wait_for_propagation([(VALIDATION_NAME, validation)])
+        self.assertEqual(3, polls["n"])  # two misses, then the hit that ends the wait
+        self.assertLess(clock["t"], 30)  # early exit, not the full fixed window
 
     @test_util.patch_display_util()
     def test_records_visible_after_retries(self, _: mock.MagicMock) -> None:

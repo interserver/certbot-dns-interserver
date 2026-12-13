@@ -436,7 +436,11 @@ def _base_domain_guesses(domain: str) -> list[str]:
 
 def _system_resolver() -> Any:
     try:
-        import dns.resolver  # dns, shipped as a certbot dependency
+        # dnspython is a declared dependency of this package (it is NOT
+        # provided by certbot itself). The guard documents the degraded
+        # path, not a supported install: without dnspython the plugin
+        # falls back to a fixed propagation sleep instead of crashing.
+        import dns.resolver
     except ImportError:
         return None
     return dns.resolver.Resolver()

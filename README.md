@@ -55,8 +55,8 @@ Create a small INI file, for example
 dns_interserver_api_key = PASTE-YOUR-128-CHARACTER-API-KEY-HERE
 ```
 
-and lock it down — certbot will warn (and refuse a world-readable file
-loudly) otherwise:
+and lock it down — certbot only warns about world-readable credentials
+files (it does not refuse them), so keep this one private:
 
 ```bash
 chmod 600 ~/.secrets/certbot/interserver.ini
