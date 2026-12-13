@@ -36,8 +36,9 @@ building anything.
 ACME DNS-01 validation follows CNAMEs. If the name
 `_acme-challenge.yourdomain.com` is a CNAME pointing into a different
 zone, Let's Encrypt looks for the TXT record at the CNAME target, and
-cert-manager presents (writes) it there too. So you delegate *only the
-challenge* — the zone itself stays wherever it is:
+cert-manager presents (writes) it there too — once its solver sets
+`cnameStrategy: Follow` (it does not follow CNAMEs by default). So you
+delegate *only the challenge* — the zone itself stays wherever it is:
 
 ```
 yourdomain.com  (zone at InterServer — unchanged, normal records)
@@ -155,6 +156,7 @@ spec:
       name: letsencrypt-dns-delegated-account-key
     solvers:
       - dns01:
+          cnameStrategy: Follow
           cloudflare:
             apiTokenSecretRef:
               name: child-zone-credentials
@@ -163,7 +165,9 @@ spec:
 
 Swap the block under `dns01:` for any other provider cert-manager
 supports (route53, powerdns, …) — the delegation mechanism on the
-InterServer side is identical. A Certificate using it:
+InterServer side is identical; `cnameStrategy: Follow` must carry over
+to the swapped provider (it sits beside the provider block under
+`dns01:`, not inside it). A Certificate using it:
 
 ```yaml
 apiVersion: cert-manager.io/v1
