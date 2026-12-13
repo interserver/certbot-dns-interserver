@@ -185,12 +185,12 @@ class AuthenticatorTest(test_util.TempDirTestCase, dns_test_common.BaseAuthentic
 
     @test_util.patch_display_util()
     def test_wait_polls_real_resolver_until_visible(self, _: mock.MagicMock) -> None:
-        """F1 guard: the polling path works UNPATCHED at the plugin layer.
+        """The polling path works UNPATCHED at the plugin layer.
 
         Unlike the other wait tests (which stub ``_system_resolver``), this
         one runs the real client code with the real factory, mocking only
         the dnspython boundary: two missing answers, then the TXT appears.
-        Proves the early exit is genuinely wired, not inert (W65.r1 F1).
+        Proves the early exit is genuinely wired, not inert.
         """
         import dns.resolver
 

@@ -366,7 +366,7 @@ class HelperTest(TestCase):
         hands out a real resolver; dnspython is a package dependency, so
         in a correct install this must never be None. (The degraded
         None-on-ImportError path exists only for broken environments and
-        must not become the shipping default — see W65.r1 F1.)
+        must not become the shipping default.)
         """
         self.assertIsNotNone(_system_resolver())
 
