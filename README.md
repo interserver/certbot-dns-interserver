@@ -6,6 +6,10 @@ obtains Let's Encrypt (or any ACME) certificates by creating the required
 API** — no SSH, no manual copy-paste, and it works for wildcard
 (`*.example.com`) certificates too.
 
+Running Kubernetes and cert-manager instead of certbot? See
+[docs/acme-delegation.md](docs/acme-delegation.md) for the supported ACME
+DNS-01 recipes with InterServer-hosted DNS.
+
 ## How it works
 
 For each certificate, Let's Encrypt asks you to publish a temporary TXT
