@@ -1,0 +1,55 @@
+[project]
+name = "certbot-dns-interserver"
+version = "0.1.0"
+description = "InterServer DNS Authenticator plugin for Certbot"
+authors = [
+    { name = "Interserver, Inc", email = "support@interserver.net" }
+]
+license = "MIT"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "acme>=5.0.0",
+    "certbot>=5.0.0",
+    "requests>=2.31.0"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Security",
+    "Topic :: System :: Systems Administration",
+    "Topic :: System :: Networking"
+]
+
+[project.urls]
+Homepage = "https://github.com/interserver/certbot-dns-interserver"
+"Bug Reports" = "https://github.com/interserver/certbot-dns-interserver/issues"
+Source = "https://github.com/interserver/certbot-dns-interserver"
+
+[project.entry-points."certbot.plugins"]
+dns-interserver = "certbot_dns_interserver.dns_interserver:InterserverAuthenticator"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "responses>=0.25.0"
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["certbot_dns_interserver"]
+# Tests stay in the sdist for packagers but are not installed.
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
