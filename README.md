@@ -29,7 +29,7 @@ certificate's renewal configuration and repeats this dance automatically.
 - Certbot installed via `pip` (Certbot's OS packages often cannot load
   third-party plugins — see the
   [plugin installation guide](https://eff-certbot.readthedocs.io/en/stable/using.html#installation)
-  for which install method supports plugins). Python 3.9+.
+  for which install method supports plugins). Python 3.10+.
 - Your domain's DNS hosted by Interserver on the **same account** whose
   API key you use.
 - An Interserver API key. Generate one (or revoke it anytime) on the
@@ -42,7 +42,17 @@ certificate's renewal configuration and repeats this dance automatically.
 pip install certbot-dns-interserver
 ```
 
-(Or, from a checkout: `pip install .`)
+> Until version 0.1.0 lands on PyPI, that command will 404 — install
+> from the checkout below instead; everything else in this README
+> applies either way.
+
+From a git checkout (the fallback path):
+
+```bash
+git clone https://github.com/interserver/certbot-dns-interserver.git
+cd certbot-dns-interserver
+pip install .
+```
 
 Verify certbot sees the plugin:
 
@@ -142,6 +152,30 @@ pytest
 
 All tests mock the HTTP layer (`responses`); they never call the live API
 and contain no real credentials.
+
+## Release process
+
+Maintainers publish new versions to PyPI by tagging:
+
+```bash
+git tag v0.2.0   # bump the version in pyproject.toml first
+git push origin v0.2.0
+```
+
+The tag triggers `.github/workflows/publish.yml`, which runs the test
+suite, builds the sdist + wheel, checks them with `twine check`, and
+publishes to PyPI through OIDC trusted publishing — no API token is
+stored in the repository.
+
+One-time owner setup (required before the first tagged publish):
+
+1. On python.org, go to Account settings → Publishing → **Add a new
+   publisher** and pre-register the project name
+   `certbot-dns-interserver`.
+2. Set Provider: GitHub · Repository name: `certbot-dns-interserver`
+   (organization `interserver`) · Workflow name: `publish.yml`.
+3. Environment name: `pypi` — then create the matching environment
+   under this repo's Settings → Environments (no secrets needed).
 
 ## License
 

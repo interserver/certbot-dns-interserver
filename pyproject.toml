@@ -2,12 +2,24 @@
 name = "certbot-dns-interserver"
 version = "0.1.0"
 description = "InterServer DNS Authenticator plugin for Certbot"
+keywords = [
+    "certbot",
+    "lets-encrypt",
+    "acme",
+    "dns",
+    "interserver",
+    "authenticator",
+    "plugin",
+    "ssl",
+    "tls",
+    "certificates"
+]
 authors = [
     { name = "Interserver, Inc", email = "support@interserver.net" }
 ]
 license = "MIT"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "acme>=5.0.0",
     "certbot>=5.0.0",
@@ -19,7 +31,6 @@ classifiers = [
     "Intended Audience :: System Administrators",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -49,7 +60,8 @@ packages = ["certbot_dns_interserver"]
 # Tests stay in the sdist for packagers but are not installed.
 
 [build-system]
-requires = ["hatchling"]
+# hatchling >= 1.27 understands the PEP 639 SPDX license expression above.
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
